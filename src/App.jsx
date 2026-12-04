@@ -104,7 +104,7 @@ export default function App() {
   };
   useEffect(() => {
     if (PREVIEW) { setDepot('kebayoran'); if (route?.depot && route?.team) { goEditor(route, 'local'); return; } setPhase('section'); return; }
-    probe().then((r) => { setStoreMode(r.mode); if (route?.depot && route?.team) { goEditor(route, r.mode); return; } setDepot('kebayoran'); setPhase('section'); });
+    probe().then((r) => { setStoreMode(r.mode); if (route?.depot && route?.team) { goEditor(route, r.mode); return; } setPhase('depot'); });
   }, []); // eslint-disable-line
   // pindah halaman lewat alamat (#/dap...) tanpa memuat ulang
   useEffect(() => {
@@ -152,7 +152,7 @@ export default function App() {
       setPhase('ready');
     } catch (e) { setBootErr(e?.message || 'Gagal memuat data'); setPhase('error'); }
   }
-  const logout = () => { music.stop();  clearAuth(); setDepot(null); setTeam(null); setSlots(EMPTY); setDepot('kebayoran'); setPhase('section'); };
+  const logout = () => { music.stop();  clearAuth(); setDepot(null); setTeam(null); setSlots(EMPTY); setPhase('depot'); };
 
   async function saveFocus(cats) {
     const main = { ...slots.main, settings: { ...(slots.main.settings || {}), focusCats: cats } };
@@ -182,7 +182,7 @@ export default function App() {
   const bgEl = <><Backdrop level={look.bg} depot={depot || 'kebayoran'} />{look.mascot && <Mascot kind={look.kind} size={look.size} dist={look.dist} custom={look.custom} img={look.img} />}</>;
   if (phase === 'probe') return <div className="app"><div className="gate"><p>Memuat…</p></div></div>;
   if (phase === 'depot') return <div className="app" style={tv}>{bgEl}<DepotPick onPick={(d) => { setDepot(d); setPhase('section'); }} /></div>;
-  if (phase === 'section') return <div className="app" data-depot={depot} style={tv}>{bgEl}<SectionPick depot={depot} onPick={(id) => { setSection(id); setPhase('team'); }} onBack={undefined} /></div>;
+  if (phase === 'section') return <div className="app" data-depot={depot} style={tv}>{bgEl}<SectionPick depot={depot} onPick={(id) => { setSection(id); setPhase('team'); }} onBack={() => setPhase('depot')} /></div>;
   if (phase === 'team') return <div className="app" data-depot={depot} style={tv}>{bgEl}<TeamPick depot={depot} section={{ monitor: 'Monitoring Sales', itg: 'ITG', program: 'Program', sodo: 'Monitoring SO-DO', market: 'Market Productivity', skurank: 'Ranking SKU' }[section]} onPick={(t) => { setTeam(t); setAuth({ team: t }); enter(depot, t, section); }} onBack={() => setPhase('section')} /></div>;
   if (phase === 'loading') return <div className="app"><div className="gate"><p>Memuat data…</p></div></div>;
   if (phase === 'error') return (

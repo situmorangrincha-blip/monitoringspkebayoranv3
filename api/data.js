@@ -1,70 +1,68 @@
-// Vercel Function: simpan/ambil data per depo x tim x slot di Supabase (tabel public.slots). Tanpa password di web.
-// Env (Vercel > Settings > Environment Variables): SUPABASE_URL, SUPABASE_SERVICE_KEY  (kunci rahasia, hanya dipakai di server ini)
+// Vercel Function: simpan/ambil data per depo × tim × slot di Vercel Blob. Tanpa password.
+// Env: BLOB_READ_WRITE_TOKEN (otomatis dari Vercel Blob).
+import { put, list, del } from '@vercel/blob';
+
+const PREFIX = 'sales-data/';
 const TEAMS = ['arjuna', 'bima'];
-const DEPOTS = ['kebayoran'];
+const DEPOTS = ['kebayoran', 'kapuk'];
 const SLOTS = ['main', 'sku', 'val', 'prog', 'promo', 'rules', 'progcat', 'itg', 'sodo', 'ctarget', 'itgcfg', 'market', 'itgscup', 'scuphist'];
-const ALL = [...SLOTS, 'skudb'];
 
 export const config = { api: { bodyParser: { sizeLimit: '4.4mb' } } };
 
-const base = () => {
-  const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
-  const key = String(process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (!url || !key) throw new Error('SUPABASE_URL / SUPABASE_SERVICE_KEY belum diisi di Environment Variables Vercel');
-  const h = { apikey: key, 'content-type': 'application/json' };
-  if (key.startsWith('eyJ')) h.authorization = `Bearer ${key}`; // kunci lama (JWT) butuh header ini, kunci sb_secret_ tidak
-  return { rest: `${url}/rest/v1/slots`, h };
-};
-const fail = async (r, what) => { const t = await r.text().catch(() => ''); throw new Error(`${what} (${r.status}) ${t.slice(0, 200)}`); };
+// nama file: sales-data/<depo>/<tim>/<slot>-<acak>.json | sales-data/<depo>/skudb-<acak>.json | data lama: sales-data/<tim>-<acak>.json (= Kebayoran, slot main)
+function classify(pathname) {
+  const p = pathname.replace(PREFIX, '');
+  const parts = p.split('/');
+  if (parts.length === 3) return { depot: parts[0], team: parts[1], slot: parts[2].split('-')[0].replace('.json', '') };
+  if (parts.length === 2 && parts[1].startsWith('skudb')) return { depot: parts[0], team: '*', slot: 'skudb' };
+  const legacy = TEAMS.find((t) => parts[0].startsWith(t)) || (parts[0].startsWith('data') ? 'arjuna' : null);
+  return legacy ? { depot: 'kebayoran', team: legacy, slot: 'main', legacy: true } : null;
+}
+
+const latest = (arr) => [...arr].sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt))[0];
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const q = req.query || {};
   try {
-    if (q.action === 'ping') {
-      const { rest, h } = base();
-      const r = await fetch(`${rest}?select=slot&limit=1`, { headers: h });
-      if (!r.ok) await fail(r, 'Supabase tidak bisa diakses');
-      return res.status(200).json({ ok: true, store: 'supabase' });
-    }
+    if (q.action === 'ping') return res.status(200).json({ ok: true });
     const team = String(req.headers['x-team'] || q.team || '');
     const depot = String(q.depot || '');
     if (!TEAMS.includes(team)) return res.status(400).json({ error: 'Tim tidak valid' });
     if (!DEPOTS.includes(depot)) return res.status(400).json({ error: 'Depo tidak valid' });
-    const { rest, h } = base();
 
     if (req.method === 'GET') {
+      const { blobs } = await list({ prefix: PREFIX });
+      const mine = blobs.map((b) => ({ b, c: classify(b.pathname) })).filter((x) => x.c && x.c.depot === depot);
       const out = { main: null, sku: null, val: null, prog: null, promo: null, rules: null, progcat: null, itg: null, sodo: null, ctarget: null, itgcfg: null, market: null, itgscup: null, scuphist: null, skudb: null };
-      // slot per tim + database SKU (milik depo, team = '*') diambil terpisah supaya filternya sederhana
-      const [a, b] = await Promise.all([
-        fetch(`${rest}?select=slot,payload&depot=eq.${depot}&team=eq.${team}`, { headers: h }),
-        fetch(`${rest}?select=slot,payload&depot=eq.${depot}&team=eq.*&slot=eq.skudb`, { headers: h }),
-      ]);
-      if (!a.ok) await fail(a, 'Gagal memuat data');
-      if (!b.ok) await fail(b, 'Gagal memuat database SKU');
-      for (const row of [...(await a.json()), ...(await b.json())]) if (ALL.includes(row.slot)) out[row.slot] = row.payload;
+      for (const slot of [...SLOTS, 'skudb']) {
+        const cands = mine.filter((x) => x.c.slot === slot && (slot === 'skudb' || x.c.team === team));
+        if (!cands.length) continue;
+        const r = await fetch(latest(cands.map((x) => x.b)).url, { cache: 'no-store' });
+        out[slot] = await r.json();
+      }
       return res.status(200).json(out);
     }
 
     if (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE') {
       const slot = String(q.slot || '');
-      if (!ALL.includes(slot)) return res.status(400).json({ error: 'Slot tidak valid' });
-      const owner = slot === 'skudb' ? '*' : team;
+      if (![...SLOTS, 'skudb'].includes(slot)) return res.status(400).json({ error: 'Slot tidak valid' });
+      const dir = slot === 'skudb' ? `${PREFIX}${depot}/` : `${PREFIX}${depot}/${team}/`;
+      const match = (c) => c && c.depot === depot && c.slot === slot && (slot === 'skudb' || c.team === team);
+
       if (req.method === 'DELETE') {
-        const r = await fetch(`${rest}?depot=eq.${depot}&team=eq.${owner}&slot=eq.${slot}`, { method: 'DELETE', headers: h });
-        if (!r.ok) await fail(r, 'Gagal hapus');
+        const { blobs } = await list({ prefix: PREFIX });
+        const old = blobs.filter((b) => match(classify(b.pathname))).map((b) => b.url);
+        if (old.length) await del(old);
         return res.status(200).json({ ok: true });
       }
-      const payload = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
-      const bytes = JSON.stringify(payload ?? null).length;
-      if (payload == null || bytes < 20) return res.status(400).json({ error: 'Data kosong' });
-      const r = await fetch(`${rest}?on_conflict=depot,team,slot`, {
-        method: 'POST',
-        headers: { ...h, prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify({ depot, team: owner, slot, payload, updated_at: new Date().toISOString() }),
-      });
-      if (!r.ok) await fail(r, 'Gagal simpan');
-      return res.status(200).json({ ok: true, bytes });
+      const body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+      if (!body || body.length < 20) return res.status(400).json({ error: 'Data kosong' });
+      const saved = await put(`${dir}${slot}.json`, body, { access: 'public', addRandomSuffix: true, contentType: 'application/json' });
+      const { blobs } = await list({ prefix: PREFIX });
+      const old = blobs.filter((b) => b.url !== saved.url && match(classify(b.pathname))).map((b) => b.url);
+      if (old.length) await del(old);
+      return res.status(200).json({ ok: true, bytes: body.length });
     }
     return res.status(405).json({ error: 'Method tidak didukung' });
   } catch (e) {

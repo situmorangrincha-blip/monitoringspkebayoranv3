@@ -54,7 +54,7 @@ export function SectionPick({ depot, onPick, onBack }) {
           </button>
         ))}
       </div>
-      {onBack && <div className="back"><button className="btn ghost" onClick={onBack}>← Ganti depo</button></div>}
+      <div className="back"><button className="btn ghost" onClick={onBack}>← Ganti depo</button></div>
     </div>
   );
 }
